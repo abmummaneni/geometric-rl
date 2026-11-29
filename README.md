@@ -48,8 +48,10 @@ The two PhiFlow schemes underestimate both norms at every step, because interpol
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q          # 21 tests (solver, environment, PPO), a few seconds
+python -m pytest -q          # 25 tests (solver, environment, PPO, optimal control), a few seconds
 ```
+
+On GitHub the tests run automatically after every push (`.github/workflows/tests.yml`; see the Actions tab).
 
 ```python
 import shear_mixing as sm
@@ -82,10 +84,13 @@ $\theta_{k+1}=S_\tau^{u_k}\theta_k$. It passes Gymnasium's API checker (`gymnasi
 
 ```python
 import gymnasium as gym
+import numpy as np
 import shear_mixing_env                       # registers 'ShearMixing-v0'
 
 env = gym.make('ShearMixing-v0')              # e.g. gym.make('ShearMixing-v0', n_phases=None) for continuous phases
-obs, info = env.reset(seed=0)
+obs, info = env.reset(seed=0)                 # random smooth initial dye
+# or start from your own initial value, written as a function of (x, y) on [0, 1)^2:
+# obs, info = env.reset(options={'theta0': lambda x, y: np.sin(2 * np.pi * x)})
 done = False
 while not done:
     action = env.action_space.sample()        # replace with your agent
@@ -116,7 +121,7 @@ python train_ppo.py --out runs/seed0          # about 8 minutes on a 2-core CPU
 
 This trains PPO and evaluates it and all baselines on 100 test fields. It writes the model, the training log,
 the evaluation and two figures to `runs/seed0/`. `notebooks/ppo_training.ipynb` does the same in Colab and also
-compares with approximately optimal solutions.
+compares with approximately optimal solutions and with classical initial values from the literature.
 
 **Implementation.** `ppo.py` is PPO (Schulman et al. 2017) in plain NumPy, with the backpropagation written out
 and checked against finite differences: clipped surrogate objective, GAE ($\lambda=0.5$), separate value network,
@@ -135,6 +140,8 @@ so $\psi=-\arg Z$ is the instantaneously optimal phase. In the canonical variant
 
 Observations and rewards are then exactly invariant under translations of the initial dye (tested), and the
 imitation accuracy rises to 45%. The optimal policy is equivariant, so nothing is lost.
+For fields with a symmetry, such as $\sin 2\pi x$, $Z$ or $X$ can vanish; their argument is then set to 0, so
+that the results do not depend on rounding errors (tested).
 
 **Results** (default settings, seed 0, 600 iterations = 38,400 training episodes; test set of 100 initial fields not used in training):
 
@@ -154,6 +161,54 @@ On the same 20 fields PPO reaches 8.96 and the greedy lookahead 9.59, so PPO clo
 phases and the beam-search solution, and the greedy lookahead 73%. Unlike both, PPO does not query the simulator
 when it acts; one decision costs one small forward pass.
 
+### Your own initial values
+
+An initial value can be given as a function of $(x,y)$ on $[0,1)^2$, which is sampled at the grid points, or as
+an array of grid values; this works in both environments, in `evaluate`, `beam_search` and `exhaustive_search`:
+
+```python
+import numpy as np
+from ppo import PPOAgent, evaluate
+from optimal import beam_search, exhaustive_search
+
+ek = {'solver': 'exact', 'canonical': True}
+agent = PPOAgent.load('runs/seed0/model.npz')
+f = lambda x, y: np.sin(2 * np.pi * x)
+
+returns, ratios = evaluate(lambda obs, env: agent.act(obs), env_kwargs=ek, theta0=[f])
+best, actions = beam_search(width=64, env_kwargs=ek, theta0=f)
+exact, actions = exhaustive_search(env_kwargs={**ek, 'max_steps': 6}, theta0=f)   # all 8^6 sequences, ~2 min
+```
+
+**Initial values from the literature**, with the trained policy (not retrained). Flows, horizon and norm are ours,
+so the numbers are comparable with our baselines but not with the numbers in these papers. Jumps are smoothed
+over a width of 0.03 (two grid cells; diffusion creates this width within the first step).
+$\sin 2\pi x$ is the benchmark of Lin, Thiffeault & Doering (2011), $\sin 2\pi y$ that of Mathew et al. (2007)
+and Konishi et al. (2022); two halves and the envelope ($\pm1$ on the four triangles cut out by the diagonals)
+are the initial configurations of Gubanov & Cortelezzi (2010), and two halves is also that of Bressan's
+conjecture and of Cheng et al. (2023). In our setting $\sin 2\pi y$ is not moved by the first (horizontal) shear.
+
+| return, $K=20$ | $\sin 2\pi x$ | $\sin 2\pi y$ | two halves | envelope | a drop (radius 0.2) |
+|---|---|---|---|---|---|
+| **PPO** | **9.69** | **9.32** | **9.57** | **9.00** | **8.98** |
+| instantaneous optimum $\psi$ | 4.55 | 4.42 | 4.60 | 7.16 | 6.50 |
+| random phase (mean of 100) | 6.86 | 6.65 | 6.97 | 6.76 | 6.74 |
+| greedy lookahead | 10.19 | 9.68 | 11.09 | 9.47 | 9.46 |
+| beam search, width 64 | 10.21 | 9.68 | 11.09 | 10.17 | 10.70 |
+
+**The exact optimum for a short horizon.** For $K=20$ the $8^{20}\approx10^{18}$ sequences cannot all be tried,
+but for $K=6$ the $8^6=262{,}144$ sequences can (`exhaustive_search`). Beam search finds the exact optimum for all
+five initial values; the greedy lookahead misses it for the drop:
+
+| return, $K=6$ | $\sin 2\pi x$ | $\sin 2\pi y$ | two halves | envelope | a drop |
+|---|---|---|---|---|---|
+| exact optimum | 3.1817 | 2.7621 | 3.2878 | 2.9937 | 3.0965 |
+| beam search, width 64 | 3.1817 | 2.7621 | 3.2878 | 2.9937 | 3.0965 |
+| greedy lookahead | 3.1817 | 2.7621 | 3.2878 | 2.9937 | 2.8825 |
+
+The PPO policy above was trained for $K=20$ and is not part of this comparison; a policy for $K=6$ is trained with
+`train(PPOConfig(env_kwargs={**ek, 'max_steps': 6}))`.
+
 ## Files
 
 | file | content |
@@ -162,14 +217,15 @@ when it acts; one decision costs one small forward pass.
 | `shear_mixing_env.py` | the Gymnasium environment `ShearMixingEnv` (registered as `ShearMixing-v0`) and the batched `ShearMixingVecEnv` |
 | `ppo.py` | PPO in NumPy: networks with hand-written gradients, Adam, GAE, training loop, evaluation |
 | `train_ppo.py` | command-line training and evaluation (model, log, evaluation table, figures) |
-| `optimal.py` | approximately optimal action sequences by beam search |
+| `optimal.py` | approximately optimal action sequences by beam search; the exact optimum for short horizons by exhaustive search |
 | `test_shear_mixing.py` | solver tests: exact transport on the periodic torus, exact diffusion, conservation laws, agreement with plain Strang splitting, second-order convergence, divergence-free velocity, batching |
 | `test_shear_mixing_env.py` | environment tests: Gymnasium API checker for all configurations, agreement with the solver, vector vs single environment, translation invariance of the canonical frame, seeding, episode length, lookahead, rendering |
-| `test_ppo.py` | PPO gradients against finite differences, GAE, save/load, a short training run, beam search width 1 = greedy |
+| `test_ppo.py` | PPO gradients against finite differences, GAE, save/load, a short training run, beam search width 1 = greedy, exhaustive search = exact optimum, initial values given as functions or arrays, reproducible results for symmetric initial values |
 | `notebooks/S_tau_u_phiflow.ipynb` | solver walkthrough with all verifications, the comparison with PhiFlow's built-in schemes, and the baseline mixing experiments (outputs included) |
 | `notebooks/gym_env_demo.ipynb` | the Gymnasium environment: interface, checks, an episode, baselines, options, RL template (outputs included) |
-| `notebooks/ppo_training.ipynb` | PPO training, evaluation against all baselines and against beam search, what the policy learned (outputs included) |
+| `notebooks/ppo_training.ipynb` | PPO training, evaluation against all baselines and against beam search, what the policy learned, classical initial values from the literature, the exact optimum for a short horizon (outputs included) |
 | `requirements.txt` | pinned versions used for testing |
+| `.github/workflows/tests.yml` | runs the tests on GitHub after every push |
 
 ## Notes on PhiFlow 3.4.0
 
@@ -185,3 +241,13 @@ when it acts; one decision costs one small forward pass.
 * A. Blumenthal, M. Coti Zelati, R. S. Gvalani, *Exponential mixing for random dynamical systems and an example of Pierrehumbert*, Ann. Probab. 51(4), 1559–1601 (2023): exponential mixing of the random sine flow.
 * J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov, *Proximal Policy Optimization Algorithms*, arXiv:1707.06347 (2017).
 * J. Schulman, P. Moritz, S. Levine, M. Jordan, P. Abbeel, *High-Dimensional Continuous Control Using Generalized Advantage Estimation*, ICLR 2016: GAE.
+
+Classical initial values and related work on optimal mixing:
+
+* Z. Lin, J.-L. Thiffeault, C. R. Doering, *Optimal stirring strategies for passive scalar mixing*, J. Fluid Mech. 675, 465–476 (2011): local-in-time optimal stirring, benchmark $\theta_0=\sin x$.
+* G. Mathew, I. Mezić, S. Grivopoulos, U. Vaidya, L. Petzold, *Optimal control of mixing in Stokes fluid flows*, J. Fluid Mech. 580, 261–281 (2007).
+* M. Konishi, M. Inubushi, S. Goto, *Fluid mixing optimization with reinforcement learning*, Sci. Rep. 12 (2022), doi:10.1038/s41598-022-18037-7: reinforcement learning for the setting of Mathew et al., $\theta_0=\sin 2\pi y$.
+* L. Cortelezzi, A. Adrover, M. Giona, *Feasibility, efficiency and transportability of short-horizon optimal mixing protocols*, J. Fluid Mech. 597, 199–231 (2008): optimised protocols for the sine flow.
+* O. Gubanov, L. Cortelezzi, *Towards the design of an optimal mixer*, J. Fluid Mech. 651, 27–53 (2010): optimised phases of the sine flow; initial values "vertical" (two halves) and "envelope".
+* L.-T. Cheng, F. Rajasekaran, K. Y. J. Wong, A. Zlatoš, *Numerical evidence of exponential mixing by alternating shear flows* (2023): alternating shears with fixed or random shifts, initial value two halves.
+* A. Bressan, *A lemma and a conjecture on the cost of rearrangements*, Rend. Sem. Mat. Univ. Padova 110, 97–102 (2003): the mixing conjecture for two halves.

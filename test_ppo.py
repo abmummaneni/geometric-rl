@@ -74,6 +74,65 @@ def test_beam_search_of_width_one_is_the_greedy_lookahead():
     assert beam_search(seeds[0], 4, ENV)[0] >= greedy[0] - 1e-10
 
 
+def test_given_initial_fields_match_seeded_ones():
+    """theta0 = the smooth_noise fields of some seeds gives the same episodes as those seeds."""
+    from shear_mixing import smooth_noise_array
+    seeds = [10_000, 10_001, 10_002]
+    fields = np.stack([smooth_noise_array(64, 1.0, seed=s) for s in seeds])
+    greedy = lambda obs, env: env.lookahead().argmax(axis=1)
+    r_seeds, ratios_seeds = evaluate(greedy, seeds, ENV)
+    r_fields, ratios_fields = evaluate(greedy, env_kwargs=ENV, theta0=fields)
+    assert np.allclose(r_seeds, r_fields, atol=1e-12) and np.allclose(ratios_seeds, ratios_fields, atol=1e-12)
+    value, actions = beam_search(seeds[0], 2, ENV)
+    value_f, actions_f = beam_search(width=2, env_kwargs=ENV, theta0=fields[0])
+    assert abs(value - value_f) < 1e-12 and np.array_equal(actions, actions_f)
+
+
+def test_exhaustive_search_is_the_exact_optimum():
+    """For K = 3 a beam of width 8^2 keeps every prefix, so it is exhaustive too; the chunked
+    enumeration (small max_batch) must give the same optimum, and nothing beats it."""
+    from optimal import exhaustive_search
+    env3 = {**ENV, 'max_steps': 3}
+    value, actions = exhaustive_search(10_000, env3)
+    value_chunked, actions_chunked = exhaustive_search(10_000, env3, max_batch=16)
+    beam_value, beam_actions = beam_search(10_000, 64, env3)
+    assert abs(value - beam_value) < 1e-12 and np.array_equal(actions, beam_actions)
+    assert abs(value - value_chunked) < 1e-12 and np.array_equal(actions, actions_chunked)
+    greedy, _ = evaluate(lambda obs, env: env.lookahead().argmax(axis=1), [10_000], env3)
+    assert value >= greedy[0] - 1e-12
+
+
+def test_symmetric_initial_fields_give_reproducible_results():
+    """For sin 2*pi*x the reference quantities Z and X vanish by symmetry; results must not depend on
+    rounding errors (tiny perturbation, scaling, added constant)."""
+    f = lambda x, y: np.sin(2 * np.pi * x)
+    variants = [f, lambda x, y: f(x, y) * (1 + 1e-15), lambda x, y: 3.0 * f(x, y) + 0.7]
+    for policy in [lambda obs, env: np.zeros(env.num_envs, dtype=np.int64),
+                   lambda obs, env: env.lookahead().argmax(axis=1)]:
+        returns = [evaluate(policy, env_kwargs=ENV, theta0=v)[0][0] for v in variants]
+        assert max(returns) - min(returns) < 1e-6
+
+
+def test_initial_field_given_as_a_function():
+    """A function f(x, y) is sampled at the cell centres and gives the same episodes as its grid values."""
+    from shear_mixing import grid_values
+    from shear_mixing_env import ShearMixingEnv
+    f = lambda x, y: np.sin(2 * np.pi * x) + 0.5 * np.cos(2 * np.pi * (x + 2 * y))
+    a = grid_values(f, 64)
+    c = (np.arange(64) + 0.5) / 64
+    assert abs(a[5, 7] - f(c[7], c[5])) < 1e-15
+    assert np.array_equal(grid_values(lambda x, y: np.sin(2 * np.pi * x), 64)[3], np.sin(2 * np.pi * c))
+    psi = lambda obs, env: np.zeros(env.num_envs, dtype=np.int64)
+    r_f, ratios_f = evaluate(psi, env_kwargs=ENV, theta0=f)
+    r_a, ratios_a = evaluate(psi, env_kwargs=ENV, theta0=a[None])
+    assert np.allclose(r_f, r_a, atol=1e-12) and np.allclose(ratios_f, ratios_a, atol=1e-12)
+    env = ShearMixingEnv(**ENV)
+    obs_f, _ = env.reset(options={'theta0': f})
+    obs_a, _ = env.reset(options={'theta0': a})
+    assert np.array_equal(obs_f, obs_a)
+    assert abs(beam_search(width=2, env_kwargs=ENV, theta0=f)[0] - beam_search(width=2, env_kwargs=ENV, theta0=a)[0]) < 1e-12
+
+
 if __name__ == '__main__':
     tests = [(name, f) for name, f in sorted(globals().items()) if name.startswith('test_') and callable(f)]
     for name, f in tests:

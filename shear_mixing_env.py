@@ -23,7 +23,9 @@ Default task (all of it configurable in the constructor)
 * episode     : max_steps actions; the horizon is part of the task (the time fraction is observed),
                 so the last step returns terminated=True.
 * start state : a random smooth dye field (`shear_mixing.smooth_noise`), drawn from the environment's
-                seeded random number generator; reset(options={'theta0': field}) sets it explicitly.
+                seeded random number generator; reset(options={'theta0': theta0}) sets it explicitly,
+                as a function f(x, y) (e.g. lambda x, y: np.sin(2*np.pi*x), sampled at the cell
+                centres), an (N, N) array of grid values or a CenteredGrid.
 
 Symmetry-reduced variant (canonical=True, used for training)
 ------------------------------------------------------------
@@ -62,6 +64,18 @@ from phi.flow import CenteredGrid, Box, PERIODIC, math, batch, spatial
 import shear_mixing as sm
 
 __all__ = ['ShearMixingEnv', 'ShearMixingVecEnv']
+
+
+_DEGENERATE = 1e-12
+
+
+def _angle(z):
+    """arg z, and 0 when |z| <= 1e-12. Z and X are computed from unit-norm coefficients and are of
+    order 1e-4..1e-2 for a generic field; they vanish exactly for fields with a symmetry (e.g.
+    sin 2*pi*x), where arg would only reflect rounding errors. The fixed choice 0 makes the
+    canonical frame, and hence every result, reproducible for such fields."""
+    z = np.asarray(z)
+    return np.where(np.abs(z) > _DEGENERATE, np.angle(z), 0.0)
 
 
 class ShearMixingEnv(gym.Env):
@@ -191,10 +205,10 @@ class ShearMixingEnv(gym.Env):
         C = self._coeffs(F, k, orient=self.canonical)
         c = C[..., self._modes_q % self.N, self._modes_p % self.N]
         if self.canonical:
-            z = self._Z(C)
-            psi = np.mod(-np.angle(z), 2 * np.pi)
+            arg_z = _angle(self._Z(C))
+            psi = np.mod(-arg_z, 2 * np.pi)
             # canonical frame: translate so that arg Z = 0 and arg X = 0 (only the observed modes are needed)
-            c = c * np.exp(1j * (self._modes_q * np.angle(z)[..., None] + self._modes_p * np.angle(self._X(C))[..., None]))
+            c = c * np.exp(1j * (self._modes_q * arg_z[..., None] + self._modes_p * _angle(self._X(C))[..., None]))
         return np.concatenate([c.real, c.imag], axis=-1), psi, norm
 
     def norm_of(self, a: np.ndarray) -> np.ndarray:
@@ -204,7 +218,7 @@ class ShearMixingEnv(gym.Env):
 
     def instant_phase(self, a: np.ndarray, k: int) -> np.ndarray:
         """Instantaneously optimal phase psi = -arg Z for the shear of step k (dye values a[..., y, x])."""
-        return np.mod(-np.angle(self._Z(self._coeffs(np.fft.fft2(a, axes=(-2, -1)), k, orient=True))), 2 * np.pi)
+        return np.mod(-_angle(self._Z(self._coeffs(np.fft.fft2(a, axes=(-2, -1)), k, orient=True))), 2 * np.pi)
 
     def features(self, a: np.ndarray, k: int = 0) -> np.ndarray:
         """Observation features (without the time features) of dye values a[..., y, x] at step k."""
@@ -240,6 +254,8 @@ class ShearMixingEnv(gym.Env):
         theta0 = None if options is None else options.get('theta0')
         if theta0 is None:
             self.theta = sm.smooth_noise(self.N, self.L, seed=int(self.np_random.integers(2 ** 31)), n0=self.init_n0)
+        elif callable(theta0):                                  # a function f(x, y)
+            self.theta = sm.from_numpy(sm.grid_values(theta0, self.N, self.L), self.L)
         elif isinstance(theta0, np.ndarray):
             self.theta = sm.from_numpy(theta0, self.L)
         else:
@@ -292,7 +308,10 @@ class ShearMixingVecEnv(VectorEnv):
     solver='exact' is the fastest here. All copies start and end their episodes together (the horizon
     is fixed), so there is no automatic reset: call reset() again after `max_steps` steps.
     reset(options={'seeds': [...]}) fixes the initial dye fields (one smooth_noise seed per copy),
-    e.g. for evaluating several policies on the same test set."""
+    e.g. for evaluating several policies on the same test set. reset(options={'theta0': theta0}) starts
+    from given fields instead: a function f(x, y) or an (N, N) array (the same field for every copy),
+    a list of num_envs functions or arrays, or an array of shape (num_envs, N, N); arrays hold the
+    values a[..., j, i] = theta(x_i, y_j) at the cell centres x_i = (i + 1/2) L / N."""
 
     metadata = {'autoreset_mode': AutoresetMode.DISABLED, 'render_modes': []}
 
@@ -309,12 +328,27 @@ class ShearMixingVecEnv(VectorEnv):
     def reset(self, *, seed: Optional[int] = None, options: Optional[dict] = None):
         super().reset(seed=seed)
         t = self.template
-        seeds = None if options is None else options.get('seeds')
-        if seeds is None:
-            seeds = self.np_random.integers(2 ** 31, size=self.num_envs)
-        if len(seeds) != self.num_envs:
-            raise ValueError('need one seed per environment')
-        a = np.stack([sm.smooth_noise_array(t.N, t.L, seed=int(s), n0=t.init_n0) for s in seeds])
+        options = options or {}
+        if options.get('theta0') is not None:                   # given initial fields
+            theta0 = options['theta0']
+            if callable(theta0) or isinstance(theta0, (list, tuple)):
+                fs = [theta0] if callable(theta0) else theta0
+                theta0 = np.stack([sm.grid_values(f, t.N, t.L) if callable(f) else np.asarray(f, dtype=np.float64)
+                                   for f in fs])
+                theta0 = theta0[0] if callable(options['theta0']) else theta0
+            a = np.asarray(theta0, dtype=np.float64)
+            if a.ndim == 2:
+                a = np.broadcast_to(a, (self.num_envs,) + a.shape)
+            if a.shape != (self.num_envs, t.N, t.N):
+                raise ValueError(f'theta0 must have shape ({t.N}, {t.N}) or ({self.num_envs}, {t.N}, {t.N})')
+            a = np.array(a)
+        else:                                                   # smooth random fields
+            seeds = options.get('seeds')
+            if seeds is None:
+                seeds = self.np_random.integers(2 ** 31, size=self.num_envs)
+            if len(seeds) != self.num_envs:
+                raise ValueError('need one seed per environment')
+            a = np.stack([sm.smooth_noise_array(t.N, t.L, seed=int(s), n0=t.init_n0) for s in seeds])
         self.theta = CenteredGrid(math.tensor(a, batch('env'), spatial('y,x')), PERIODIC, bounds=Box(x=t.L, y=t.L))
         self.k = 0
         self._update(a)

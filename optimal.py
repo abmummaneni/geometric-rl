@@ -16,13 +16,16 @@ from phi.flow import CenteredGrid, PERIODIC, math, batch, spatial
 
 from shear_mixing_env import ShearMixingVecEnv
 
-__all__ = ['beam_search', 'beam_search_many']
+__all__ = ['beam_search', 'beam_search_many', 'exhaustive_search']
 
 
-def beam_search(seed: int, width: int = 64, env_kwargs: Optional[dict] = None):
-    """Beam search for one initial field (smooth_noise seed). Returns (best return, best action sequence)."""
+def beam_search(seed: Optional[int] = None, width: int = 64, env_kwargs: Optional[dict] = None, theta0=None):
+    """Beam search for one initial field, given by a smooth_noise seed or directly by theta0
+    (a function f(x, y) or an (N, N) array of grid values). Returns (best return, best action sequence)."""
+    if (seed is None) == (theta0 is None):
+        raise ValueError('give either seed or theta0')
     env = ShearMixingVecEnv(1, **(env_kwargs or {}))
-    env.reset(options={'seeds': [seed]})
+    env.reset(options={'seeds': [seed]} if theta0 is None else {'theta0': theta0})
     t = env.template
     n_actions = t.action_space.n
     log_phi0 = np.log(env._norm[0])
@@ -48,3 +51,50 @@ def beam_search(seed: int, width: int = 64, env_kwargs: Optional[dict] = None):
 def beam_search_many(seeds: Sequence[int], width: int = 64, env_kwargs: Optional[dict] = None) -> np.ndarray:
     """Beam-search returns for several initial fields."""
     return np.array([beam_search(s, width, env_kwargs)[0] for s in seeds])
+
+
+def exhaustive_search(seed: Optional[int] = None, env_kwargs: Optional[dict] = None, theta0=None,
+                      max_batch: int = 4096):
+    """The exact optimum: tries all n_actions^K action sequences (only feasible for short horizons,
+    e.g. max_steps=6 gives 8^6 = 262,144 sequences, a few minutes). The initial field is given by a
+    smooth_noise seed or by theta0 (function f(x, y) or (N, N) array).
+    The first steps are enumerated breadth-first while at most max_batch fields are kept; the
+    remaining steps are enumerated for chunks of these prefixes, so that at most max_batch fields are
+    held at a time. Returns (optimal return, optimal action sequence)."""
+    if (seed is None) == (theta0 is None):
+        raise ValueError('give either seed or theta0')
+    env = ShearMixingVecEnv(1, **(env_kwargs or {}))
+    env.reset(options={'seeds': [seed]} if theta0 is None else {'theta0': theta0})
+    t = env.template
+    n, K = t.action_space.n, t.max_steps
+    log_phi0 = np.log(env._norm[0])
+    bounds = env.theta.bounds
+
+    def expand(theta, history, k):
+        """All children of the fields theta (B, N, N) at step k, with their action histories."""
+        B = theta.shape[0]
+        ref = np.repeat(t.instant_phase(theta, k), n) if t.canonical else None
+        actions = np.tile(np.arange(n), B)
+        dirs, phases = t.decode_actions(actions, k, ref)
+        field = CenteredGrid(math.tensor(np.repeat(theta, n, axis=0), batch('env'), spatial('y,x')), PERIODIC,
+                             bounds=bounds)
+        new = env._advance(field, dirs, phases).values.numpy('env,y,x')
+        return new, np.concatenate([np.repeat(history, n, axis=0), actions[:, None]], axis=1)
+
+    split = 0                                   # breadth-first part: n^split <= max_batch prefixes
+    while split < K and n ** (split + 1) <= max_batch:
+        split += 1
+    theta, history = env.theta.values.numpy('env,y,x'), np.zeros((1, 0), dtype=np.int64)
+    for k in range(split):
+        theta, history = expand(theta, history, k)
+    chunk = max(1, max_batch // n ** (K - split))
+    best, best_seq = -np.inf, None
+    for c in range(0, len(theta), chunk):
+        th, h = theta[c:c + chunk], history[c:c + chunk]
+        for k in range(split, K):
+            th, h = expand(th, h, k)
+        score = log_phi0 - np.log(t.norm_of(th))
+        i = int(np.argmax(score))
+        if score[i] > best:
+            best, best_seq = float(score[i]), h[i]
+    return best, best_seq

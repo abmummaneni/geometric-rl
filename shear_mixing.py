@@ -37,6 +37,7 @@ math.set_global_precision(64)
 
 __all__ = ['domain', 'shear_profile', 'shear_velocity', 'heat', 'transport', 'S',
            'sobolev_norm', 'mix_norm', 'tail_fraction', 'smooth_noise', 'smooth_noise_array', 'to_numpy', 'from_numpy',
+           'grid_values',
            'ExactSineShear', 'single_shear', 'alternating', 'rollout']
 
 _OTHER = {'x': 'y', 'y': 'x'}
@@ -56,6 +57,16 @@ def to_numpy(theta: CenteredGrid) -> np.ndarray:
 def from_numpy(a: np.ndarray, L: float = 1.0) -> CenteredGrid:
     """Inverse of `to_numpy`: a periodic CenteredGrid on [0, L)^2."""
     return CenteredGrid(math.tensor(a, spatial('y,x')), PERIODIC, bounds=Box(x=L, y=L))
+
+
+def grid_values(f, N: int = 64, L: float = 1.0) -> np.ndarray:
+    """Values a[j, i] = f(x_i, y_j) of a function f(x, y) on T^2 = [0, L)^2 at the cell centres
+    x_i = (i + 1/2) L / N. f is called once with NumPy arrays X, Y, e.g. lambda x, y: np.sin(2*np.pi*x).
+    The solvers then evolve the trigonometric interpolant of these values (degree < N/2 per variable),
+    which is f itself when f is a trigonometric polynomial of lower degree."""
+    c = (np.arange(N) + 0.5) * L / N
+    X, Y = np.meshgrid(c, c)
+    return np.array(np.broadcast_to(np.asarray(f(X, Y), dtype=np.float64), (N, N)))
 
 
 def _direction(u) -> str:

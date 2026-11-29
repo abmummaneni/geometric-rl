@@ -294,12 +294,20 @@ def train(cfg: PPOConfig = PPOConfig(), log_every: int = 10, print_fn: Callable 
 
 
 # ----------------------------------------------------------------------------- evaluation
-def evaluate(policy: Callable, seeds: Sequence[int], env_kwargs: Optional[dict] = None):
-    """One episode per initial field (smooth_noise seed) with actions = policy(obs, env).
+def evaluate(policy: Callable, seeds: Optional[Sequence[int]] = None, env_kwargs: Optional[dict] = None,
+             theta0=None):
+    """One episode per initial field with actions = policy(obs, env). The initial fields are given
+    either by smooth_noise seeds or directly by theta0: a function f(x, y), a list of functions or
+    (N, N) arrays, or an array of shape (n, N, N).
     Returns (returns (n,), norm ratios Phi(theta_k)/Phi(theta_0) of shape (K + 1, n))."""
-    env = ShearMixingVecEnv(len(seeds), **(env_kwargs or {}))
-    obs, info = env.reset(options={'seeds': list(seeds)})
-    total, ratios = np.zeros(len(seeds)), [info['norm_ratio']]
+    if (seeds is None) == (theta0 is None):
+        raise ValueError('give either seeds or theta0')
+    if callable(theta0):
+        theta0 = [theta0]
+    n = len(seeds) if theta0 is None else len(theta0)
+    env = ShearMixingVecEnv(n, **(env_kwargs or {}))
+    obs, info = env.reset(options={'seeds': list(seeds)} if theta0 is None else {'theta0': theta0})
+    total, ratios = np.zeros(n), [info['norm_ratio']]
     for _ in range(env.template.max_steps):
         obs, r, terminated, truncated, info = env.step(policy(obs, env))
         total += r
