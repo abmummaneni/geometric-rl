@@ -1,0 +1,7 @@
+phiflow==3.4.0
+phiml==1.16.1
+gymnasium==1.4.0
+numpy
+scipy
+matplotlib
+pytest
