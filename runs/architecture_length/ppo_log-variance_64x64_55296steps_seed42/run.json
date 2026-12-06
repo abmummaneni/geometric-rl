@@ -1,0 +1,31 @@
+{
+  "algorithm": "ppo",
+  "objective": "log-variance",
+  "env_id": "gymnasium_env/TorusMixingLogVariance-v0",
+  "seed": 42,
+  "requested_transitions": 55296,
+  "transitions": 55296,
+  "horizon": 300,
+  "fields": [
+    "Centered blob",
+    "Two blobs",
+    "Horizontal band",
+    "Vertical band",
+    "Four blobs",
+    "Diagonal band",
+    "Ring",
+    "Checkerboard",
+    "Wavy band"
+  ],
+  "grid": [
+    32,
+    32
+  ],
+  "gamma": 1.0,
+  "training_reward_scale": 1,
+  "hidden_layers": [
+    64,
+    64
+  ],
+  "sb3_updates": 240
+}

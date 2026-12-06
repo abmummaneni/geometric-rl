@@ -1,0 +1,238 @@
+<section id="torus-mixing-match" aria-label="Torus mixing challenge">
+  <div class="match-line">
+    <strong data-field></strong>
+    <span class="step tabular-nums" data-step></span>
+  </div>
+  <div class="boards">
+    <div>
+      <h3>You</h3>
+      <canvas data-human role="img" aria-label="Your dye on the periodic square"></canvas>
+      <div class="score tabular-nums" data-human-score></div>
+    </div>
+    <div>
+      <h3 data-opponent></h3>
+      <canvas data-agent role="img" aria-label="The trained agent’s dye on the periodic square"></canvas>
+      <div class="score tabular-nums" data-agent-score></div>
+    </div>
+    <div class="control">
+      <h3>Your shears</h3>
+      <button type="button" class="pad cursor-interaction" aria-label="Shear pad. Drag and hold, or hold WASD or arrow keys.">
+        <span class="axis-y" aria-hidden="true">+y</span>
+        <span class="axis-x" aria-hidden="true">+x</span>
+        <span class="handle"></span>
+      </button>
+      <div class="action tabular-nums">x <span data-x>0.00</span> · y <span data-y>0.00</span></div>
+    </div>
+  </div>
+  <div class="match-line buttons">
+    <button type="button" class="btn btn-primary" data-play>Start</button>
+    <button type="button" class="btn" data-reset>Reset</button>
+    <span role="status" data-status></span>
+  </div>
+</section>
+<style>
+  #torus-mixing-match {
+    color-scheme: light dark;
+    --ink: var(--foreground, light-dark(#202525, #ecefed));
+    --dim: var(--muted-foreground, light-dark(#555e5b, #c1c9c6));
+    --line: var(--border, light-dark(#c5ccc9, #68736f));
+    max-width: 700px; color: var(--ink); font: 14px/1.4 system-ui, sans-serif;
+    container-type: inline-size;
+  }
+  #torus-mixing-match * { box-sizing: border-box; }
+  #torus-mixing-match .match-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  #torus-mixing-match strong, #torus-mixing-match h3 { font: inherit; font-weight: 500; }
+  #torus-mixing-match .step { color: var(--dim); }
+  #torus-mixing-match .boards {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, .78fr);
+    gap: clamp(10px, 3%, 24px); margin-block: 10px 14px;
+  }
+  #torus-mixing-match h3 { margin: 0 0 4px; }
+  #torus-mixing-match canvas { display: block; width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
+  #torus-mixing-match .pad {
+    display: block; position: relative; width: 100%; aspect-ratio: 1; overflow: hidden;
+    padding: 0; border: 1px solid var(--line); border-radius: 4px; color: var(--dim);
+    background-color: var(--muted, light-dark(#f3f5f4, #2a302e));
+    background-image: linear-gradient(var(--line), var(--line)), linear-gradient(var(--line), var(--line));
+    background-position: center; background-size: 1px 100%, 100% 1px; background-repeat: no-repeat;
+    touch-action: none; user-select: none; cursor: crosshair; font: inherit;
+  }
+  #torus-mixing-match .axis-y { position: absolute; top: 2px; left: 53%; }
+  #torus-mixing-match .axis-x { position: absolute; bottom: 52%; right: 3px; }
+  #torus-mixing-match .handle {
+    position: absolute; left: 50%; top: 50%; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%);
+  }
+  #torus-mixing-match .score, #torus-mixing-match .action { margin-top: 4px; color: var(--dim); }
+  #torus-mixing-match .tabular-nums { font-variant-numeric: tabular-nums; }
+  @container (max-width: 440px) {
+    #torus-mixing-match .boards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #torus-mixing-match .control { grid-column: 1 / -1; display: grid; grid-template-columns: 100px 1fr; align-items: center; gap: 4px 12px; }
+    #torus-mixing-match .control .pad { grid-column: 1; grid-row: 1 / 3; }
+    #torus-mixing-match .control h3 { align-self: end; }
+    #torus-mixing-match .control .action { align-self: start; }
+  }
+</style>
+<script>
+(() => {
+  const game = __MATCH_DATA__;
+  const root = document.getElementById("torus-mixing-match");
+  const get = (name) => root.querySelector("[data-" + name + "]");
+  const pad = root.querySelector(".pad");
+  const handle = pad.querySelector(".handle");
+  const n = game.n;
+  const wrap = (i) => ((i % n) + n) % n;
+
+  // Match TorusMixingEnv._advance on its periodic, cell-centered square grid.
+  function advance(dye, action) {
+    let moved = new Float32Array(dye.length);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const sx = x - action[0] * game.shiftX[y];
+        const sy = y - action[1] * game.shiftY[x];
+        const ix = Math.floor(sx), iy = Math.floor(sy);
+        const fx = sx - ix, fy = sy - iy;
+        const left = wrap(ix), right = wrap(ix + 1);
+        const bottom = n * wrap(iy), top = n * wrap(iy + 1);
+        moved[y * n + x] = (1 - fy) * ((1 - fx) * dye[bottom + left] + fx * dye[bottom + right])
+          + fy * ((1 - fx) * dye[top + left] + fx * dye[top + right]);
+      }
+    }
+    for (let step = 0; step < game.substeps; step++) {
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          const i = y * n + x;
+          const lap = moved[y * n + wrap(x - 1)] + moved[y * n + wrap(x + 1)]
+            + moved[wrap(y - 1) * n + x] + moved[wrap(y + 1) * n + x] - 4 * moved[i];
+          dye[i] = moved[i] + game.diffusion * lap;
+        }
+      }
+      [moved, dye] = [dye, moved];
+    }
+    return moved;
+  }
+
+  function variance(values) {
+    const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+    return values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length;
+  }
+  const initialVar = variance(game.initial);
+  const peak = Math.max(...game.initial);
+  function paint(canvas, dye) {
+    const ctx = canvas.getContext("2d");
+    const image = ctx.createImageData(n, n);
+    for (let i = 0; i < dye.length; i++) {
+      const color = game.colors[Math.max(0, Math.min(255, Math.round(255 * dye[i] / peak)))];
+      const pixel = 4 * ((n - 1 - Math.floor(i / n)) * n + i % n);
+      image.data.set(color, pixel);
+      image.data[pixel + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+  }
+
+  let human, agent, step, timer = null;
+  let action = [0, 0], pointer = null;
+  const held = new Set();
+  const keys = {w: [0, 1], s: [0, -1], a: [-1, 0], d: [1, 0],
+    arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [-1, 0], arrowright: [1, 0]};
+  const clamp = (v) => Math.min(1, Math.max(-1, v));
+  function setAction(x, y) {
+    action = [clamp(x), clamp(y)];
+    handle.style.left = "clamp(7px, " + (50 + 50 * action[0]) + "%, calc(100% - 7px))";
+    handle.style.top = "clamp(7px, " + (50 - 50 * action[1]) + "%, calc(100% - 7px))";
+    get("x").textContent = action[0].toFixed(2);
+    get("y").textContent = action[1].toFixed(2);
+  }
+  function clearInput() {
+    if (pointer !== null && pad.hasPointerCapture(pointer)) pad.releasePointerCapture(pointer);
+    pointer = null;
+    held.clear();
+    setAction(0, 0);
+  }
+  function draw() {
+    paint(get("human"), human);
+    paint(get("agent"), agent);
+    // Score to hundredths of a percentage point so the verdict matches the display.
+    const scores = [human, agent].map(dye => Math.round(10000 * variance(dye) / initialVar));
+    for (const [i, name] of ["human-score", "agent-score"].entries()) {
+      get(name).textContent = (scores[i] / 100).toFixed(2) + "% variance left";
+    }
+    get("step").textContent = "Step " + step + " / " + game.actions.length;
+    if (step === game.actions.length) {
+      get("status").textContent = scores[0] === scores[1] ? "Tie." :
+        scores[0] < scores[1] ? "You win!" : game.opponent + " wins.";
+    }
+  }
+  function pause() {
+    clearInterval(timer);
+    timer = null;
+    clearInput();
+    get("play").textContent = "Resume";
+  }
+  function reset() {
+    pause();
+    human = Float32Array.from(game.initial);
+    agent = human.slice();
+    step = 0;
+    get("play").textContent = "Start";
+    get("status").textContent = "Drag the pad or hold WASD / arrows.";
+    draw();
+  }
+  function tick() {
+    if (!root.isConnected) { pause(); return; }
+    human = advance(human, action);
+    agent = advance(agent, game.actions[step]);
+    step++;
+    if (step === game.actions.length) {
+      pause();
+      get("play").textContent = "Play again";
+    }
+    draw();
+  }
+  get("play").onclick = () => {
+    if (timer !== null) { pause(); return; }
+    if (step === game.actions.length) reset();
+    get("play").textContent = "Pause";
+    pad.focus({preventScroll: true});
+    timer = setInterval(tick, 1000 / game.fps);
+  };
+  get("reset").onclick = reset;
+
+  function steer(event) {
+    if (event.pointerId !== pointer) return;
+    const box = pad.getBoundingClientRect();
+    setAction(2 * (event.clientX - box.left) / box.width - 1,
+      1 - 2 * (event.clientY - box.top) / box.height);
+  }
+  pad.onpointerdown = event => {
+    if (event.button !== 0 || pointer !== null) return;
+    held.clear();
+    pointer = event.pointerId;
+    pad.focus({preventScroll: true});
+    pad.setPointerCapture(pointer);
+    steer(event);
+  };
+  pad.onpointermove = steer;
+  pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = event => {
+    if (event.pointerId === pointer) clearInput();
+  };
+  pad.onkeydown = pad.onkeyup = event => {
+    const key = event.key.toLowerCase();
+    if (!Object.hasOwn(keys, key) || event.ctrlKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pointer !== null) return;
+    if (event.type === "keydown") held.add(key); else held.delete(key);
+    let x = 0, y = 0;
+    for (const k of held) { x += keys[k][0]; y += keys[k][1]; }
+    setAction(x, y);
+  };
+  pad.onblur = clearInput;
+  window.addEventListener("blur", () => { if (timer !== null) pause(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden && timer !== null) pause(); });
+  get("field").textContent = game.field;
+  get("opponent").textContent = game.opponent + " agent";
+  for (const el of root.querySelectorAll("canvas")) { el.width = n; el.height = n; }
+  reset();
+})();
+</script>
