@@ -76,13 +76,21 @@
       <div class="score tabular-nums" data-agent-score></div>
     </div>
     <div class="control">
-      <h3>Your shears</h3>
+      <h3>Control Pad</h3>
       <button type="button" class="pad cursor-interaction" aria-label="Shear pad. Click once, then move the mouse, or use WASD or the arrow keys.">
         <span class="axis-y" aria-hidden="true">+y</span>
         <span class="axis-x" aria-hidden="true">+x</span>
         <span class="handle"></span>
       </button>
       <div class="action tabular-nums">x <span data-x>0.00</span> · y <span data-y>0.00</span></div>
+      <figure class="velocity-field">
+        <figcaption>Induced velocity</figcaption>
+        <svg viewBox="0 0 144 144" role="img" aria-label="Live velocity field on the periodic square">
+          <rect class="velocity-background" x="0.5" y="0.5" width="143" height="143" rx="4"/>
+          <path class="velocity-dots" data-velocity-dots/>
+          <path class="velocity-arrows" data-velocity-arrows/>
+        </svg>
+      </figure>
     </div>
   </div>
   <div class="match-line buttons">
@@ -146,6 +154,13 @@
     border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%);
   }
   #torus-mixing-match .score, #torus-mixing-match .action { margin-top: 4px; color: var(--dim); }
+  #torus-mixing-match .velocity-field { margin: .75rem 0 0; max-width: 10rem; }
+  #torus-mixing-match .velocity-field figcaption { font-size: .875rem; font-weight: 500; margin-bottom: .25rem; }
+  #torus-mixing-match .velocity-field svg { display: block; width: 100%; }
+  #torus-mixing-match .velocity-background { fill: var(--muted); stroke: var(--line); }
+  #torus-mixing-match .velocity-field path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  #torus-mixing-match .velocity-dots { stroke: var(--dim); stroke-width: 1.75; opacity: .55; }
+  #torus-mixing-match .velocity-arrows { stroke: var(--ink); stroke-width: 1.3; }
   #torus-mixing-match .tabular-nums { font-variant-numeric: tabular-nums; }
   #torus-mixing-match .torus-views { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--line); }
   #torus-mixing-match .torus-views h2 { font-size: 1.25rem; margin: 0 0 .7rem; }
@@ -159,6 +174,7 @@
     #torus-mixing-match .control .pad { grid-column: 1; grid-row: 1 / 3; }
     #torus-mixing-match .control h3 { align-self: end; }
     #torus-mixing-match .control .action { align-self: start; }
+    #torus-mixing-match .control .velocity-field { grid-column: 1 / -1; max-width: 7rem; }
   }
 </style>
 <script>
@@ -171,6 +187,36 @@
   const field = get("field");
   const n = game.n;
   const wrap = (i) => ((i % n) + n) % n;
+
+  // Plot the same sinusoidal shears used to advance the dye, at a fixed arrow scale.
+  const velocitySamples = Array.from({length: 7}, (_, i) => Math.floor((i + 0.5) * n / 7));
+  const velocityScale = 11 / Math.max(...[...game.shiftX, ...game.shiftY].map(Math.abs));
+  function drawVelocity(horizontal, vertical) {
+    const arrows = [], dots = [];
+    for (const row of velocitySamples) {
+      for (const column of velocitySamples) {
+        const x = 8 + 128 * (column + 0.5) / n;
+        const y = 136 - 128 * (row + 0.5) / n;
+        const dx = horizontal * game.shiftX[row] * velocityScale;
+        const dy = -vertical * game.shiftY[column] * velocityScale;
+        const length = Math.hypot(dx, dy);
+        if (length < 0.65) {
+          dots.push(`M${x} ${y}h.01`);
+          continue;
+        }
+        const tipX = x + dx / 2, tipY = y + dy / 2;
+        const head = Math.min(3.6, length * 0.6) / length;
+        const backX = tipX - dx * head, backY = tipY - dy * head;
+        const wingX = -dy * head * 0.5, wingY = dx * head * 0.5;
+        arrows.push(
+          `M${x - dx / 2} ${y - dy / 2}L${tipX} ${tipY}`,
+          `M${backX + wingX} ${backY + wingY}L${tipX} ${tipY}L${backX - wingX} ${backY - wingY}`,
+        );
+      }
+    }
+    get("velocity-arrows").setAttribute("d", arrows.join(" "));
+    get("velocity-dots").setAttribute("d", dots.join(" "));
+  }
 
   // Match TorusMixingEnv._advance on its periodic, cell-centered square grid.
   function advance(dye, action) {
@@ -326,6 +372,7 @@
     handle.style.top = "clamp(7px, " + (50 - 50 * action[1]) + "%, calc(100% - 7px))";
     get("x").textContent = action[0].toFixed(2);
     get("y").textContent = action[1].toFixed(2);
+    drawVelocity(...action);
   }
   function clearInput() {
     if (mouseSteering) get("status").textContent = inputHint;
