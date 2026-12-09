@@ -54,7 +54,7 @@
 <main>
   <header>
     <h1>Torus Mixing Challenge</h1>
-    <p>Try to leave less dye variance than the trained PPO agent after 300 steps.</p>
+    <p>Click the control pad to start. You can also use WASD or arrow keys.</p>
   </header>
 <section id="torus-mixing-match" aria-label="Torus mixing challenge">
   <div class="match-line">
@@ -90,6 +90,21 @@
     <button type="button" class="btn" data-reset>Reset</button>
     <span role="status" data-status></span>
   </div>
+  <section class="torus-views" aria-labelledby="torus-views-title">
+    <h2 id="torus-views-title">On the torus</h2>
+    <div class="torus-boards">
+      <figure>
+        <figcaption>You</figcaption>
+        <canvas data-human-torus width="352" height="258" role="img"
+                aria-label="Your live dye field wrapped around a torus"></canvas>
+      </figure>
+      <figure>
+        <figcaption data-torus-opponent></figcaption>
+        <canvas data-agent-torus width="352" height="258" role="img"
+                aria-label="The trained agent’s live dye field wrapped around a torus"></canvas>
+      </figure>
+    </div>
+  </section>
 </section>
 <style>
   #torus-mixing-match {
@@ -132,6 +147,12 @@
   }
   #torus-mixing-match .score, #torus-mixing-match .action { margin-top: 4px; color: var(--dim); }
   #torus-mixing-match .tabular-nums { font-variant-numeric: tabular-nums; }
+  #torus-mixing-match .torus-views { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  #torus-mixing-match .torus-views h2 { font-size: 1.25rem; margin: 0 0 .7rem; }
+  #torus-mixing-match .torus-boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+  #torus-mixing-match .torus-boards figure { margin: 0; }
+  #torus-mixing-match .torus-boards figcaption { font-weight: 500; }
+  #torus-mixing-match .torus-boards canvas { aspect-ratio: 352 / 258; image-rendering: auto; }
   @container (max-width: 440px) {
     #torus-mixing-match .boards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     #torus-mixing-match .control { grid-column: 1 / -1; display: grid; grid-template-columns: 100px 1fr; align-items: center; gap: 4px 12px; }
@@ -196,6 +217,100 @@
     ctx.putImageData(image, 0, 0);
   }
 
+  // Precompute which dye coordinates are visible on the tilted torus.
+  function torusSurface(width, height) {
+    const around = 96, aroundTube = 64;
+    const tilt = 0.85, cosTilt = Math.cos(tilt), sinTilt = Math.sin(tilt);
+    const scale = width * 0.315;
+    const vertices = Array.from({length: around + 1}, (_, i) => {
+      const u = i / around;
+      const angle = 2 * Math.PI * (u - 0.5) - 1.05;
+      const cosU = Math.cos(angle), sinU = Math.sin(angle);
+      return Array.from({length: aroundTube + 1}, (_, j) => {
+        const v = j / aroundTube;
+        const tube = 2 * Math.PI * (v - 0.5) + 0.65;
+        const cosV = Math.cos(tube), sinV = Math.sin(tube);
+        const radius = 1 + 0.43 * cosV;
+        const y = radius * sinU, z = 0.43 * sinV;
+        const normalY = cosV * sinU * cosTilt + sinV * sinTilt;
+        const normalZ = -cosV * sinU * sinTilt + sinV * cosTilt;
+        const brightness = Math.max(0, -0.38 * cosV * cosU + 0.50 * normalY + 0.77 * normalZ);
+        return {
+          x: width / 2 + scale * radius * cosU,
+          y: height / 2 - scale * (y * cosTilt + z * sinTilt),
+          depth: -y * sinTilt + z * cosTilt,
+          u, v, light: 0.69 + 0.31 * brightness,
+        };
+      });
+    });
+    const depth = new Float32Array(width * height).fill(-Infinity);
+    const samples = new Array(width * height);
+    const edge = (a, b, x, y) => (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+
+    function rasterize(a, b, c) {
+      const area = edge(a, b, c.x, c.y);
+      if (Math.abs(area) < 1e-8) return;
+      const left = Math.max(0, Math.floor(Math.min(a.x, b.x, c.x)));
+      const right = Math.min(width - 1, Math.ceil(Math.max(a.x, b.x, c.x)));
+      const top = Math.max(0, Math.floor(Math.min(a.y, b.y, c.y)));
+      const bottom = Math.min(height - 1, Math.ceil(Math.max(a.y, b.y, c.y)));
+      for (let y = top; y <= bottom; y++) {
+        for (let x = left; x <= right; x++) {
+          const wa = edge(b, c, x + 0.5, y + 0.5) / area;
+          const wb = edge(c, a, x + 0.5, y + 0.5) / area;
+          const wc = 1 - wa - wb;
+          if (wa < -1e-7 || wb < -1e-7 || wc < -1e-7) continue;
+          const index = y * width + x;
+          const distance = wa * a.depth + wb * b.depth + wc * c.depth;
+          if (distance <= depth[index]) continue;
+          depth[index] = distance;
+
+          // The dye grid uses cell centers and wraps in both directions.
+          const u = n * (wa * a.u + wb * b.u + wc * c.u) - 0.5;
+          const v = n * (wa * a.v + wb * b.v + wc * c.v) - 0.5;
+          const ix = Math.floor(u), iy = Math.floor(v);
+          const x0 = wrap(ix), x1 = wrap(ix + 1);
+          const y0 = n * wrap(iy), y1 = n * wrap(iy + 1);
+          samples[index] = {
+            offset: 4 * index, lowLeft: y0 + x0, lowRight: y0 + x1,
+            highLeft: y1 + x0, highRight: y1 + x1,
+            fx: u - ix, fy: v - iy, light: wa * a.light + wb * b.light + wc * c.light,
+          };
+        }
+      }
+    }
+    for (let i = 0; i < around; i++) {
+      for (let j = 0; j < aroundTube; j++) {
+        const a = vertices[i][j], b = vertices[i+1][j];
+        const c = vertices[i+1][j+1], d = vertices[i][j+1];
+        rasterize(a, b, c);
+        rasterize(a, c, d);
+      }
+    }
+    return samples.filter(Boolean);
+  }
+
+  const torusCanvases = [get("human-torus"), get("agent-torus")];
+  const surface = torusSurface(torusCanvases[0].width, torusCanvases[0].height);
+  const torusViews = torusCanvases.map(canvas => {
+    const context = canvas.getContext("2d");
+    return {context, image: context.createImageData(canvas.width, canvas.height)};
+  });
+  function paintTorus({context, image}, dye) {
+    const data = image.data;
+    for (const {offset, lowLeft, lowRight, highLeft, highRight, fx, fy, light} of surface) {
+      const low = dye[lowLeft] * (1 - fx) + dye[lowRight] * fx;
+      const high = dye[highLeft] * (1 - fx) + dye[highRight] * fx;
+      const concentration = (low * (1 - fy) + high * fy) / peak;
+      const color = game.colors[Math.max(0, Math.min(255, Math.round(255 * concentration)))];
+      data[offset] = color[0] * light;
+      data[offset + 1] = color[1] * light;
+      data[offset + 2] = color[2] * light;
+      data[offset + 3] = 255;
+    }
+    context.putImageData(image, 0, 0);
+  }
+
   let human, agent, step, initialVar, peak, opponentActions, timer = null;
   let action = [0, 0], mouseSteering = false, contactPointer = null;
   const inputHint = window.matchMedia("(any-hover: hover)").matches
@@ -222,6 +337,8 @@
   function draw() {
     paint(get("human"), human);
     paint(get("agent"), agent);
+    paintTorus(torusViews[0], human);
+    paintTorus(torusViews[1], agent);
     // Score to hundredths of a percentage point so the verdict matches the display.
     const scores = [human, agent].map(dye => Math.round(10000 * variance(dye) / initialVar));
     for (const [i, name] of ["human-score", "agent-score"].entries()) {
@@ -326,7 +443,8 @@
   field.value = game.field;
   field.onchange = reset;
   get("opponent").textContent = game.opponent + " agent";
-  for (const el of root.querySelectorAll("canvas")) { el.width = n; el.height = n; }
+  get("torus-opponent").textContent = game.opponent + " agent";
+  for (const el of [get("human"), get("agent")]) { el.width = n; el.height = n; }
   reset();
 })();
 </script>
