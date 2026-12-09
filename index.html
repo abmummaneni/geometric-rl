@@ -77,7 +77,7 @@
     </div>
     <div class="control">
       <h3>Your shears</h3>
-      <button type="button" class="pad cursor-interaction" aria-label="Shear pad. Drag and hold, or hold WASD or arrow keys.">
+      <button type="button" class="pad cursor-interaction" aria-label="Shear pad. Click once, then move the mouse, or use WASD or the arrow keys.">
         <span class="axis-y" aria-hidden="true">+y</span>
         <span class="axis-x" aria-hidden="true">+x</span>
         <span class="handle"></span>
@@ -125,6 +125,7 @@
   }
   #torus-mixing-match .axis-y { position: absolute; top: 2px; left: 53%; }
   #torus-mixing-match .axis-x { position: absolute; bottom: 52%; right: 3px; }
+  #torus-mixing-match .pad span { pointer-events: none; }
   #torus-mixing-match .handle {
     position: absolute; left: 50%; top: 50%; width: 14px; height: 14px;
     border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%);
@@ -196,7 +197,10 @@
   }
 
   let human, agent, step, initialVar, peak, opponentActions, timer = null;
-  let action = [0, 0], pointer = null;
+  let action = [0, 0], mouseSteering = false, contactPointer = null;
+  const inputHint = window.matchMedia("(any-hover: hover)").matches
+    ? "Click the pad once, then move your mouse. WASD and arrow keys also work."
+    : "Tap or drag the pad to steer. Tap its center to stop steering.";
   const held = new Set();
   const keys = {w: [0, 1], s: [0, -1], a: [-1, 0], d: [1, 0],
     arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [-1, 0], arrowright: [1, 0]};
@@ -209,8 +213,9 @@
     get("y").textContent = action[1].toFixed(2);
   }
   function clearInput() {
-    if (pointer !== null && pad.hasPointerCapture(pointer)) pad.releasePointerCapture(pointer);
-    pointer = null;
+    if (mouseSteering) get("status").textContent = inputHint;
+    mouseSteering = false;
+    contactPointer = null;
     held.clear();
     setAction(0, 0);
   }
@@ -244,7 +249,7 @@
     peak = Math.max(...human);
     step = 0;
     get("play").textContent = "Start";
-    get("status").textContent = "Drag the pad or hold WASD / arrows.";
+    get("status").textContent = inputHint;
     draw();
   }
   function tick() {
@@ -258,39 +263,57 @@
     }
     draw();
   }
-  get("play").onclick = () => {
-    if (timer !== null) { pause(); return; }
+  function start() {
+    if (timer !== null) return;
     if (step === opponentActions.length) reset();
     get("play").textContent = "Pause";
     pad.focus({preventScroll: true});
     timer = setInterval(tick, 1000 / game.fps);
+  }
+  get("play").onclick = () => {
+    if (timer === null) start();
+    else pause();
   };
   get("reset").onclick = reset;
 
   function steer(event) {
-    if (event.pointerId !== pointer) return;
     const box = pad.getBoundingClientRect();
     setAction(2 * (event.clientX - box.left) / box.width - 1,
       1 - 2 * (event.clientY - box.top) / box.height);
   }
   pad.onpointerdown = event => {
-    if (event.button !== 0 || pointer !== null) return;
+    if (event.button !== 0 || !event.isPrimary) return;
+    start();
     held.clear();
-    pointer = event.pointerId;
+    mouseSteering = event.pointerType === "mouse";
+    contactPointer = mouseSteering ? null : event.pointerId;
     pad.focus({preventScroll: true});
-    pad.setPointerCapture(pointer);
     steer(event);
+    if (mouseSteering) {
+      get("status").textContent = "Mouse steering is on. Move outside the pad to return to zero.";
+    }
   };
-  pad.onpointermove = steer;
-  pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = event => {
-    if (event.pointerId === pointer) clearInput();
+  pad.onclick = event => {
+    if (event.detail === 0) start();
+  };
+  pad.onpointermove = event => {
+    const followsMouse = mouseSteering && event.pointerType === "mouse";
+    if (!held.size && (followsMouse || event.pointerId === contactPointer)) steer(event);
+  };
+  pad.onpointerleave = event => {
+    if (mouseSteering && event.pointerType === "mouse" && !held.size) setAction(0, 0);
+  };
+  pad.onpointerup = event => {
+    if (event.pointerId === contactPointer) contactPointer = null;
+  };
+  pad.onpointercancel = event => {
+    if (event.pointerId === contactPointer) clearInput();
   };
   pad.onkeydown = pad.onkeyup = event => {
     const key = event.key.toLowerCase();
     if (!Object.hasOwn(keys, key) || event.ctrlKey || event.altKey || event.metaKey) return;
     event.preventDefault();
     event.stopPropagation();
-    if (pointer !== null) return;
     if (event.type === "keydown") held.add(key); else held.delete(key);
     let x = 0, y = 0;
     for (const k of held) { x += keys[k][0]; y += keys[k][1]; }
