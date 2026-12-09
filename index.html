@@ -69,11 +69,13 @@
       <h3>You</h3>
       <canvas data-human role="img" aria-label="Your dye on the periodic square"></canvas>
       <div class="score tabular-nums" data-human-score></div>
+      <div class="score tabular-nums" data-human-mix-score></div>
     </div>
     <div>
       <h3 data-opponent></h3>
       <canvas data-agent role="img" aria-label="The trained agent’s dye on the periodic square"></canvas>
       <div class="score tabular-nums" data-agent-score></div>
+      <div class="score tabular-nums" data-agent-mix-score></div>
     </div>
     <div class="control">
       <h3>Control Pad</h3>
@@ -249,6 +251,50 @@
     const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
     return values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length;
   }
+
+  const fourierBasis = Array.from({length: n}, (_, k) => ({
+    cos: Float64Array.from({length: n}, (_, i) => Math.cos(-2 * Math.PI * k * i / n)),
+    sin: Float64Array.from({length: n}, (_, i) => Math.sin(-2 * Math.PI * k * i / n)),
+  }));
+  const frequencySquared = fourierBasis.map((_, k) => Math.min(k, n - k) ** 2);
+  const rowReal = new Float64Array(n * n);
+  const rowImag = new Float64Array(n * n);
+
+  function mixNorm(dye) {
+    // Match the Python H^-1 norm on the periodic unit square. The zero mode
+    // is skipped because the norm measures dye fluctuations about the mean.
+    for (let y = 0; y < n; y++) {
+      const row = y * n;
+      for (let kx = 0; kx < n; kx++) {
+        const {cos, sin} = fourierBasis[kx];
+        let real = 0, imag = 0;
+        for (let x = 0; x < n; x++) {
+          real += dye[row + x] * cos[x];
+          imag += dye[row + x] * sin[x];
+        }
+        rowReal[kx * n + y] = real;
+        rowImag[kx * n + y] = imag;
+      }
+    }
+    let weightedPower = 0;
+    for (let kx = 0; kx < n; kx++) {
+      const column = kx * n;
+      for (let ky = 0; ky < n; ky++) {
+        const waveNumberSquared = frequencySquared[kx] + frequencySquared[ky];
+        if (waveNumberSquared === 0) continue;
+        const {cos, sin} = fourierBasis[ky];
+        let real = 0, imag = 0;
+        for (let y = 0; y < n; y++) {
+          const a = rowReal[column + y], b = rowImag[column + y];
+          real += a * cos[y] - b * sin[y];
+          imag += a * sin[y] + b * cos[y];
+        }
+        weightedPower += (real * real + imag * imag) / waveNumberSquared;
+      }
+    }
+    return Math.sqrt(weightedPower) / (2 * Math.PI * n * n);
+  }
+
   function paint(canvas, dye) {
     const ctx = canvas.getContext("2d");
     const image = ctx.createImageData(n, n);
@@ -355,7 +401,7 @@
     context.putImageData(image, 0, 0);
   }
 
-  let human, agent, step, initialVar, peak, opponentActions, timer = null;
+  let human, agent, step, initialVar, initialMixNorm, peak, opponentActions, timer = null;
   let action = [0, 0], mouseSteering = false, contactPointer = null;
   const inputHint = window.matchMedia("(any-hover: hover)").matches
     ? "Click the pad once, then move your mouse. WASD and arrow keys also work."
@@ -385,9 +431,12 @@
     paintTorus(torusViews[0], human);
     paintTorus(torusViews[1], agent);
     // Score to hundredths of a percentage point so the verdict matches the display.
-    const scores = [human, agent].map(dye => Math.round(10000 * variance(dye) / initialVar));
-    for (const [i, name] of ["human-score", "agent-score"].entries()) {
-      get(name).textContent = (scores[i] / 100).toFixed(2) + "% variance left";
+    const fields = [human, agent];
+    const scores = fields.map(dye => Math.round(10000 * variance(dye) / initialVar));
+    for (const [i, player] of ["human", "agent"].entries()) {
+      get(player + "-score").textContent = (scores[i] / 100).toFixed(2) + "% variance left";
+      const mixPercent = 100 * mixNorm(fields[i]) / initialMixNorm;
+      get(player + "-mix-score").textContent = mixPercent.toFixed(2) + "% H⁻¹ mix norm left";
     }
     get("step").textContent = "Step " + step + " / " + opponentActions.length;
     if (step === opponentActions.length) {
@@ -408,6 +457,7 @@
     human = Float32Array.from(match.initial);
     agent = human.slice();
     initialVar = variance(human);
+    initialMixNorm = mixNorm(human);
     peak = Math.max(...human);
     step = 0;
     get("play").textContent = "Start";
