@@ -549,10 +549,12 @@
     drawAgentControl();
   };
 
-  function steer(event) {
+  const mouseMargin = 32;
+  function steer(event, margin = Infinity) {
     const box = pad.getBoundingClientRect();
-    setAction(2 * (event.clientX - box.left) / box.width - 1,
-      1 - 2 * (event.clientY - box.top) / box.height);
+    const x = event.clientX - box.left, y = event.clientY - box.top;
+    if (x < -margin || x > box.width + margin || y < -margin || y > box.height + margin) return;
+    setAction(2 * x / box.width - 1, 1 - 2 * y / box.height);
   }
   pad.onpointerdown = event => {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -567,12 +569,11 @@
     if (event.detail === 0) start();
   };
   pad.onpointermove = event => {
-    const followsMouse = mouseSteering && event.pointerType === "mouse";
-    if (!held.size && (followsMouse || event.pointerId === contactPointer)) steer(event);
+    if (!held.size && event.pointerId === contactPointer) steer(event);
   };
-  pad.onpointerleave = event => {
-    if (mouseSteering && event.pointerType === "mouse" && !held.size) setAction(0, 0);
-  };
+  document.addEventListener("pointermove", event => {
+    if (mouseSteering && event.pointerType === "mouse" && !held.size) steer(event, mouseMargin);
+  }, {passive: true});
   pad.onpointerup = event => {
     if (event.pointerId === contactPointer) contactPointer = null;
   };
