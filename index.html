@@ -67,20 +67,16 @@
   <div class="boards">
     <div class="control human-control">
       <div class="control-heading"><h3>Control Pad</h3></div>
-      <button type="button" class="pad cursor-interaction" data-pad aria-label="Shear pad. Click once, then move the mouse, or use WASD or the arrow keys.">
+      <button type="button" class="pad cursor-interaction" data-pad aria-label="Shear pad with live velocity arrows. Click once, then move the mouse, or use WASD or the arrow keys.">
+        <svg class="pad-velocity" viewBox="0 0 144 144" aria-hidden="true" focusable="false">
+          <path class="velocity-dots" data-velocity-dots/>
+          <path class="velocity-arrows" data-velocity-arrows/>
+        </svg>
         <span class="axis-y" aria-hidden="true">+y</span>
         <span class="axis-x" aria-hidden="true">+x</span>
         <span class="handle"></span>
       </button>
       <div class="action tabular-nums">x <span data-x>0.00</span> · y <span data-y>0.00</span></div>
-      <figure class="velocity-field">
-        <figcaption>Velocity Field</figcaption>
-        <svg viewBox="0 0 144 144" role="img" aria-label="Live velocity field on the periodic square">
-          <rect class="velocity-background" x="0.5" y="0.5" width="143" height="143" rx="4"/>
-          <path class="velocity-dots" data-velocity-dots/>
-          <path class="velocity-arrows" data-velocity-arrows/>
-        </svg>
-      </figure>
     </div>
     <div class="human-dye">
       <h3>You</h3>
@@ -96,25 +92,21 @@
     </div>
     <div class="control agent-control">
       <div class="control-heading">
-        <h3>Agent Pad</h3>
+        <h3>Agent's Control.</h3>
         <button type="button" class="btn panel-toggle" data-agent-toggle aria-controls="agent-controls"
                 aria-expanded="true" aria-label="Hide agent controls and velocity field">Hide</button>
       </div>
       <div id="agent-controls" data-agent-controls>
-        <div class="pad pad-display" data-agent-pad role="img" aria-label="Agent control position">
+        <div class="pad pad-display" data-agent-pad role="img" aria-label="Agent control position and velocity field">
+          <svg class="pad-velocity" viewBox="0 0 144 144" aria-hidden="true" focusable="false">
+            <path class="velocity-dots" data-agent-velocity-dots/>
+            <path class="velocity-arrows" data-agent-velocity-arrows/>
+          </svg>
           <span class="axis-y" aria-hidden="true">+y</span>
           <span class="axis-x" aria-hidden="true">+x</span>
           <span class="handle"></span>
         </div>
         <div class="action tabular-nums">x <span data-agent-x>0.00</span> · y <span data-agent-y>0.00</span></div>
-        <figure class="velocity-field">
-          <figcaption>Velocity Field</figcaption>
-          <svg viewBox="0 0 144 144" role="img" aria-label="Agent velocity field on the periodic square">
-            <rect class="velocity-background" x="0.5" y="0.5" width="143" height="143" rx="4"/>
-            <path class="velocity-dots" data-agent-velocity-dots/>
-            <path class="velocity-arrows" data-agent-velocity-arrows/>
-          </svg>
-        </figure>
       </div>
     </div>
   </div>
@@ -184,27 +176,31 @@
     touch-action: none; user-select: none; cursor: crosshair; font: inherit;
   }
   #torus-mixing-match .pad-display { cursor: default; touch-action: auto; }
+  #torus-mixing-match .pad-velocity {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
+  #torus-mixing-match .pad-velocity path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  #torus-mixing-match .velocity-dots { stroke: var(--dim); stroke-width: 1.55; opacity: .45; }
+  #torus-mixing-match .velocity-arrows { stroke: var(--ink); stroke-width: 1.3; opacity: .85; }
   #torus-mixing-match .axis-y { position: absolute; top: 2px; left: 53%; }
   #torus-mixing-match .axis-x { position: absolute; bottom: 52%; right: 3px; }
   #torus-mixing-match .pad span { pointer-events: none; }
   #torus-mixing-match .handle {
     position: absolute; left: 50%; top: 50%; width: 14px; height: 14px;
     border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%);
+    box-shadow: 0 0 0 2px var(--muted);
   }
   #torus-mixing-match .score, #torus-mixing-match .action { margin-top: 4px; color: var(--dim); }
-  #torus-mixing-match .velocity-field { margin: .75rem 0 0; max-width: 10rem; }
-  #torus-mixing-match .velocity-field figcaption { font-size: .875rem; font-weight: 500; margin-bottom: .25rem; }
-  #torus-mixing-match .velocity-field svg { display: block; width: 100%; }
-  #torus-mixing-match .velocity-background { fill: var(--muted); stroke: var(--line); }
-  #torus-mixing-match .velocity-field path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  #torus-mixing-match .velocity-dots { stroke: var(--dim); stroke-width: 1.75; opacity: .55; }
-  #torus-mixing-match .velocity-arrows { stroke: var(--ink); stroke-width: 1.3; }
   #torus-mixing-match .tabular-nums { font-variant-numeric: tabular-nums; }
   #torus-mixing-match .torus-views { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--line); }
   #torus-mixing-match .torus-boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
   #torus-mixing-match .torus-boards figure { margin: 0; }
   #torus-mixing-match .torus-boards figcaption { font-weight: 500; }
   #torus-mixing-match .torus-boards canvas { aspect-ratio: 352 / 258; image-rendering: auto; }
+  @container (max-width: 920px) {
+    #torus-mixing-match .control-heading { min-height: 3.1rem; align-content: start; }
+    #torus-mixing-match .human-dye h3, #torus-mixing-match .agent-dye h3 { min-height: 3.1rem; }
+  }
   @container (max-width: 650px) {
     #torus-mixing-match .boards {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -212,6 +208,7 @@
       row-gap: .9rem;
     }
     #torus-mixing-match .control { width: 100%; max-width: 10rem; }
+    #torus-mixing-match .human-dye h3, #torus-mixing-match .agent-dye h3 { min-height: 0; }
   }
 </style>
 <script>
