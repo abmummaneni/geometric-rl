@@ -116,6 +116,10 @@
     <span role="status" data-status></span>
   </div>
   <section class="torus-views" aria-label="Live torus views">
+    <div class="torus-tools" data-torus-tools hidden>
+      <span id="torus-rotation-hint">Drag either torus or use the arrow keys when it is focused. Both views rotate together.</span>
+      <button type="button" class="btn" data-torus-reset>Reset view</button>
+    </div>
     <div class="torus-boards">
       <figure>
         <figcaption>You</figcaption>
@@ -197,6 +201,16 @@
   #torus-mixing-match .torus-boards figure { margin: 0; }
   #torus-mixing-match .torus-boards figcaption { font-weight: 500; }
   #torus-mixing-match .torus-boards canvas { aspect-ratio: 352 / 258; image-rendering: auto; }
+  #torus-mixing-match .torus-tools:not([hidden]) {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: .5rem 1rem; margin-bottom: .65rem; color: var(--dim); font-size: .875rem;
+  }
+  #torus-mixing-match .torus-tools .btn { padding: .15rem .6rem; }
+  #torus-mixing-match .torus-boards [data-rotatable] {
+    cursor: grab; border-radius: .5rem;
+    background: radial-gradient(ellipse at center, var(--muted), transparent 75%);
+  }
+  #torus-mixing-match .torus-boards [data-rotatable]:active { cursor: grabbing; }
   @container (max-width: 920px) {
     #torus-mixing-match .control-heading { min-height: 3.1rem; align-content: start; }
     #torus-mixing-match .human-dye h3, #torus-mixing-match .agent-dye h3 { min-height: 3.1rem; }
@@ -425,7 +439,9 @@
     return samples.filter(Boolean);
   }
 
+  const dyeCanvases = [get("human"), get("agent")];
   const torusCanvases = [get("human-torus"), get("agent-torus")];
+  let updateTori = null;
   const surface = torusSurface(torusCanvases[0].width, torusCanvases[0].height);
   const torusViews = torusCanvases.map(canvas => {
     const context = canvas.getContext("2d");
@@ -477,11 +493,18 @@
     held.clear();
     setAction(0, 0);
   }
+  function drawTori() {
+    if (updateTori) {
+      updateTori();
+    } else {
+      paintTorus(torusViews[0], human);
+      paintTorus(torusViews[1], agent);
+    }
+  }
   function draw() {
-    paint(get("human"), human);
-    paint(get("agent"), agent);
-    paintTorus(torusViews[0], human);
-    paintTorus(torusViews[1], agent);
+    paint(dyeCanvases[0], human);
+    paint(dyeCanvases[1], agent);
+    drawTori();
     drawAgentControl();
     // Score to hundredths of a percentage point so the verdict matches the display.
     const fields = [human, agent];
@@ -598,8 +621,20 @@
   field.onchange = reset;
   get("opponent").textContent = game.opponent + " agent";
   get("torus-opponent").textContent = game.opponent + " agent";
-  for (const el of [get("human"), get("agent")]) { el.width = n; el.height = n; }
+  for (const canvas of dyeCanvases) { canvas.width = n; canvas.height = n; }
   reset();
+  import("./torus-view.js").then(({createTorusViews}) => {
+    updateTori = createTorusViews(torusCanvases, dyeCanvases, {
+      tools: get("torus-tools"),
+      reset: get("torus-reset"),
+      pad,
+      onUnavailable: () => {
+        updateTori = null;
+        drawTori();
+      },
+    });
+    updateTori?.();
+  }).catch(error => console.info("The game is using its static torus view.", error));
 })();
 </script>
 
