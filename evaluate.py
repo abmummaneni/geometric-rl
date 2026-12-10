@@ -1,4 +1,4 @@
-"""Evaluate a reward-comparison directory and plot mixing on common physical scales."""
+"""Evaluate a torus-mixing checkpoint and update its run scores."""
 
 import argparse
 import csv
@@ -7,21 +7,20 @@ import inspect
 import json
 from contextlib import ExitStack
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 
 import gymnasium as gym
 import numpy as np
 import torch
 from stable_baselines3 import PPO, SAC
 
-from initial_conditions import comparison_fields
-from torus_mixing_env import ENV_ID, HORIZON
+from torus_mixing_env import HORIZON, comparison_fields
 
 METRICS = ("var", "h_minus_one")
 ACTION_SEEDS = (101, 102, 103)
 
 
-def rollout(fields, env_id=ENV_ID, model=None, action_seed=None):
+def rollout(fields, env_id, model, action_seed):
     """Return both metric fractions at reset and each step, including the terminal state."""
     with ExitStack() as stack:
         if action_seed is not None:
@@ -35,8 +34,7 @@ def rollout(fields, env_id=ENV_ID, model=None, action_seed=None):
         values = np.empty((HORIZON + 1, len(envs), len(METRICS)))
         values[0] = 1
         for step in range(1, HORIZON + 1):
-            actions = (np.zeros((len(envs), 2), dtype=np.float32) if model is None else
-                       model.predict(np.stack(states), deterministic=action_seed is None)[0])
+            actions, _ = model.predict(np.stack(states), deterministic=action_seed is None)
             states = []
             for i, (env, action) in enumerate(zip(envs, actions, strict=True)):
                 state, _, terminated, truncated, info = env.step(action)
@@ -54,8 +52,7 @@ def checkpoint_rollouts(run_dir, run, fields):
     signature = hashlib.sha256()
     with checkpoint.open("rb") as stream:
         signature.update(hashlib.file_digest(stream, "sha256").digest())
-    for filename in ("torus_mixing_env.py", "initial_conditions.py"):
-        signature.update(Path(__file__).with_name(filename).read_bytes())
+    signature.update(Path(__file__).with_name("torus_mixing_env.py").read_bytes())
     signature.update(inspect.getsource(rollout).encode())
     signature.update(json.dumps([run, ACTION_SEEDS, METRICS], sort_keys=True).encode())
     key = signature.hexdigest()
@@ -66,67 +63,66 @@ def checkpoint_rollouts(run_dir, run, fields):
                 return data["values"]
     model = {"ppo": PPO, "sac": SAC}[run["algorithm"]].load(checkpoint, device="cpu")
     values = np.stack([rollout(fields, run["env_id"], model, seed) for seed in (None, *ACTION_SEEDS)])
-    with NamedTemporaryFile(dir=run_dir, suffix=".npz", delete=False) as temp:
-        np.savez_compressed(temp, key=key, values=values, action_seeds=ACTION_SEEDS,
+    with TemporaryDirectory(dir=run_dir) as tmp:
+        staging = Path(tmp) / path.name
+        np.savez_compressed(staging, key=key, values=values, action_seeds=ACTION_SEEDS,
                             fields=list(fields), metrics=METRICS)
-    Path(temp.name).replace(path)
+        staging.replace(path)
     return values
 
 
-def compare(directory):
-    run_files = sorted(directory.glob("*/run.json"))
-    if not run_files:
-        raise ValueError(f"No saved runs in {directory}")
-    runs = [(p.parent, json.loads(p.read_text())) for p in run_files]
-    reference = runs[0][1]
-    all_fields = comparison_fields(reference["grid"][0])
-    fields = {name: all_fields[name] for name in reference["fields"]}
-    for _, run in runs:
-        if any(run[k] != reference[k] for k in ("horizon", "fields", "grid")):
-            raise ValueError("Compared checkpoints must use matching horizons, fields, and grids.")
-
-    torch.set_num_threads(1)
-    output = directory / "comparison"
-    output.mkdir(exist_ok=True)
-    with TemporaryDirectory(dir=output) as tmp:
-        staging = Path(tmp)
-        with (staging / "rollouts.csv").open("w", newline="") as detail, (staging / "summary.csv").open("w", newline="") as summary:
-            samples = csv.writer(detail)
-            averages = csv.writer(summary)
-            columns = ["algorithm", "objective", "training_seed", "training_transitions", "architecture"]
-            fractions = ["var_fraction", "h_minus_one_fraction"]
-            samples.writerow(columns + ["action_mode", "action_seed", "step", "field"] + fractions)
-            averages.writerow(columns + ["action_mode", "rollouts_per_field", "episode_steps", "fields"]
-                              + ["mean_final_" + f for f in fractions])
-
-            def record_samples(identity, seed, values):
-                for step, frame in enumerate(values):
-                    samples.writerows([*identity, seed, step, field, *pair] for field, pair in zip(fields, frame, strict=True))
-
-            baseline = rollout(fields)
-            baseline_id = ["no-action", "diffusion", "", 0, "", "zero"]
-            record_samples(baseline_id, "", baseline)
-            averages.writerow([*baseline_id, 1, HORIZON, len(fields), *baseline[-1].mean(axis=0)])
-            for run_dir, run in runs:
-                algorithm, objective = run["algorithm"], run["objective"]
-                values = checkpoint_rollouts(run_dir, run, fields)
-                arch = "x".join(map(str, run["hidden_layers"]))
-                for mode, seeds, trajectories in [("deterministic", (None,), values[:1]),
-                                                  ("sampled", ACTION_SEEDS, values[1:])]:
-                    identity = [algorithm, objective, run["seed"], run["transitions"], arch, mode]
-                    for seed, trajectory in zip(seeds, trajectories, strict=True):
-                        record_samples(identity, seed, trajectory)
-                    mean_final = trajectories[:, -1].mean(axis=(0, 1))
-                    averages.writerow([*identity, len(seeds), HORIZON, len(fields), *mean_final])
-                print(f"Evaluated {run_dir.name}", flush=True)
-        for name in ("rollouts.csv", "summary.csv"):
-            (staging / name).replace(output / name)
-    from comparison_plots import export_figures
-    export_figures(directory)
+def write_checkpoint_scores(directory):
+    """Refresh the learning curve from all successfully evaluated checkpoints."""
+    rows = []
+    for path in directory.glob("*/evaluation.npz"):
+        run = json.loads(path.with_name("run.json").read_text())
+        with np.load(path, allow_pickle=False) as result:
+            values = result["values"]
+            action_seeds = result["action_seeds"]
+        for mode, final in [("deterministic", values[:1, -1]), ("sampled", values[1:, -1])]:
+            variance, h_minus_one = final.mean(axis=(0, 1))
+            rows.append(dict(training_transitions=run["transitions"], algorithm=run["algorithm"],
+                             objective=run["objective"], training_seed=run["seed"],
+                             architecture="x".join(map(str, run["hidden_layers"])), action_mode=mode,
+                             fields=final.shape[1], rollouts_per_field=len(final), episode_steps=run["horizon"],
+                             mean_final_var_fraction=float(variance), mean_final_h_minus_one_fraction=float(h_minus_one),
+                             action_seeds=" ".join(map(str, action_seeds)) if mode == "sampled" else "",
+                             checkpoint=path.parent.name))
+    if not rows:
+        raise ValueError(f"No evaluated checkpoints in {directory}")
+    rows.sort(key=lambda row: (row["training_transitions"], row["checkpoint"], row["action_mode"]))
+    best = {mode: min((row for row in rows if row["action_mode"] == mode),
+                      key=lambda row: row["mean_final_var_fraction"]) for mode in ("deterministic", "sampled")}
+    output = directory / "checkpoint_performance.csv"
+    best_path = directory / "best_variance_checkpoints.json"
+    with TemporaryDirectory(dir=directory) as tmp:
+        staging = Path(tmp) / output.name
+        staging_best = Path(tmp) / best_path.name
+        with staging.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        staging_best.write_text(json.dumps(best, indent=2) + "\n")
+        staging.replace(output)
+        staging_best.replace(best_path)
     return output
+
+
+def evaluate_checkpoint(directory):
+    run = json.loads((directory / "run.json").read_text())
+    all_fields = comparison_fields(run["grid"][0])
+    fields = {name: all_fields[name] for name in run["fields"]}
+    torch.set_num_threads(1)
+    values = checkpoint_rollouts(directory, run, fields)
+    var_det, h_det = values[0, -1].mean(axis=0)
+    var_sampled, h_sampled = values[1:, -1].mean(axis=(0, 1))
+    print(f"Evaluated {run['transitions']:,} transitions. "
+          f"Variance remaining: {var_det:.5%} deterministic, {var_sampled:.5%} sampled. "
+          f"H^-1 remaining: {h_det:.3%} deterministic, {h_sampled:.3%} sampled.", flush=True)
+    return write_checkpoint_scores(directory.parent)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("run_dir", type=Path, help="parent directory passed to main.py --run-dir")
-    print(compare(parser.parse_args().run_dir))
+    parser.add_argument("checkpoint", type=Path, help="directory containing model.zip and run.json")
+    print(evaluate_checkpoint(parser.parse_args().checkpoint))

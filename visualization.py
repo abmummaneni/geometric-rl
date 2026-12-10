@@ -18,8 +18,7 @@ import torch
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.vec_env import DummyVecEnv, VecVideoRecorder
 
-from initial_conditions import comparison_fields
-from torus_mixing_env import ENV_ID, HORIZON, TorusMixingEnv, with_time
+from torus_mixing_env import ENV_ID, HORIZON, TorusMixingEnv, comparison_fields, with_time
 
 
 def save_rollout_video(model, output, *, fields=None, max_steps=None, sample_seed=None,
@@ -70,8 +69,7 @@ def save_rollout_video(model, output, *, fields=None, max_steps=None, sample_see
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", type=Path, default=Path("ppo_4envs.zip"),
-                        help="saved SB3 checkpoint (default: ppo_4envs.zip)")
+    parser.add_argument("--model", type=Path, required=True, help="saved SB3 checkpoint")
     parser.add_argument("--algo", choices=("ppo", "sac"), help="defaults to run metadata or the checkpoint filename prefix")
     parser.add_argument("--output", type=Path, help="MP4 path (default: rollouts/<model>.mp4)")
     parser.add_argument("--steps", type=int, help="cap rollout steps (default: one full episode)")
