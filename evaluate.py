@@ -1,4 +1,4 @@
-"""Evaluate a torus-mixing checkpoint and update its run scores."""
+"""Evaluate a torus-mixing PPO checkpoint and update its run scores."""
 
 import argparse
 import csv
@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import gymnasium as gym
 import numpy as np
 import torch
-from stable_baselines3 import PPO, SAC
+from stable_baselines3 import PPO
 
 from torus_mixing_env import HORIZON, comparison_fields
 
@@ -61,7 +61,7 @@ def checkpoint_rollouts(run_dir, run, fields):
         with np.load(path, allow_pickle=False) as data:
             if data["key"].item() == key:
                 return data["values"]
-    model = {"ppo": PPO, "sac": SAC}[run["algorithm"]].load(checkpoint, device="cpu")
+    model = PPO.load(checkpoint, device="cpu")
     values = np.stack([rollout(fields, run["env_id"], model, seed) for seed in (None, *ACTION_SEEDS)])
     with TemporaryDirectory(dir=run_dir) as tmp:
         staging = Path(tmp) / path.name
@@ -76,6 +76,8 @@ def write_checkpoint_scores(directory):
     rows = []
     for path in directory.glob("*/evaluation.npz"):
         run = json.loads(path.with_name("run.json").read_text())
+        if run["algorithm"] != "ppo":
+            continue
         with np.load(path, allow_pickle=False) as result:
             values = result["values"]
             action_seeds = result["action_seeds"]
@@ -110,6 +112,8 @@ def write_checkpoint_scores(directory):
 
 def evaluate_checkpoint(directory):
     run = json.loads((directory / "run.json").read_text())
+    if run["algorithm"] != "ppo":
+        raise ValueError("Expected a PPO checkpoint")
     all_fields = comparison_fields(run["grid"][0])
     fields = {name: all_fields[name] for name in run["fields"]}
     torch.set_num_threads(1)

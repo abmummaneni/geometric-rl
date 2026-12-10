@@ -1,12 +1,11 @@
-"""Record a trained torus-mixing PPO or SAC policy on a grid of initial dye fields.
+"""Record a trained torus-mixing PPO policy on a grid of initial dye fields.
 
-Run `python visualization.py --help` for CLI options. From a training script,
+Run `uv run visualization.py --help` for CLI options. From a training script,
 call `save_rollout_video(model, "rollouts/comparison.mp4")` after learning.
 SB3's VecVideoRecorder encodes the tiled RGB frames with MoviePy.
 """
 
 import argparse
-import json
 from contextlib import closing
 from functools import partial
 from math import isqrt
@@ -15,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 import gymnasium as gym
 import torch
-from stable_baselines3 import PPO, SAC
+from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecVideoRecorder
 
 from torus_mixing_env import ENV_ID, HORIZON, TorusMixingEnv, comparison_fields, with_time
@@ -70,7 +69,6 @@ def save_rollout_video(model, output, *, fields=None, max_steps=None, sample_see
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--model", type=Path, required=True, help="saved SB3 checkpoint")
-    parser.add_argument("--algo", choices=("ppo", "sac"), help="defaults to run metadata or the checkpoint filename prefix")
     parser.add_argument("--output", type=Path, help="MP4 path (default: rollouts/<model>.mp4)")
     parser.add_argument("--steps", type=int, help="cap rollout steps (default: one full episode)")
     parser.add_argument("--sample-seed", type=int, help="sample policy actions with this seed")
@@ -80,9 +78,7 @@ def main():
     metadata = args.model.with_name("run.json")
     run_checkpoint = args.model.name == "model.zip" and metadata.is_file()
     name = args.model.parent.name if run_checkpoint else args.model.stem
-    algorithm = args.algo or (json.loads(metadata.read_text())["algorithm"] if run_checkpoint
-                              else name.split("_")[0].lower())
-    model = (SAC if algorithm == "sac" else PPO).load(args.model, device="cpu")
+    model = PPO.load(args.model, device="cpu")
     suffix = "" if args.sample_seed is None else f"_sampled_seed{args.sample_seed}"
     output = args.output or Path("rollouts") / f"{name}{suffix}.mp4"
     print(save_rollout_video(model, output, max_steps=args.steps, fps=args.fps, sample_seed=args.sample_seed))

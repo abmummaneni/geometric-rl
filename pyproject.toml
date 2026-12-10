@@ -1,0 +1,15 @@
+[project]
+name = "geometric-rl"
+version = "0.1.0"
+description = "PPO for mixing dye on a torus"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "gymnasium>=1.4.0",
+    "matplotlib>=3.11.2",
+    "moviepy>=2.2.1",
+    "numpy>=2.5.5",
+    "phiflow>=3.4.0",
+    "stable-baselines3>=2.9.2",
+    "torch>=2.15.0",
+]
